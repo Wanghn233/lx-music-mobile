@@ -55,7 +55,25 @@ jobs:
 
           echo "LATEST_UPSTREAM_TAG=${LATEST_UPSTREAM_TAG}" >> "$GITHUB_ENV"
           git fetch --force upstream "refs/tags/${LATEST_UPSTREAM_TAG}:refs/tags/${LATEST_UPSTREAM_TAG}"
-          git merge --no-edit "${LATEST_UPSTREAM_TAG}"
+
+          # The fork rebrand rewrites package.json/package-lock.json right next to
+          # the version lines upstream bumps on every release, so a plain merge
+          # always conflicts on those two files. Resolve by taking upstream's copy;
+          # the rebrand step below re-applies the fork identity. Any other
+          # conflicting file still fails the run for manual handling.
+          if ! git merge --no-edit "${LATEST_UPSTREAM_TAG}"; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            echo "Conflicted files: ${CONFLICTS}"
+            for f in ${CONFLICTS}; do
+              case " package.json package-lock.json " in
+                *" ${f} "*) ;;
+                *) echo "Unhandled conflict in ${f}; manual sync required" >&2; exit 1 ;;
+              esac
+            done
+            git checkout --theirs -- package.json package-lock.json
+            git add package.json package-lock.json
+            git commit --no-edit
+          fi
 
       - name: Rebrand fork files
         shell: bash
